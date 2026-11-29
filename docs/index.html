@@ -2952,7 +2952,14 @@ function importData(evt){
   reader.onload = ()=>{
     try{
       const parsed = JSON.parse(reader.result);
-      store = {settings:{...DEFAULT_SETTINGS, ...(parsed.settings||{})}, days: parsed.days||{}, weeks: parsed.weeks||{}};
+      store = {
+        settings:{...DEFAULT_SETTINGS, ...(parsed.settings||{})},
+        days: parsed.days||{},
+        weeks: parsed.weeks||{},
+        labs: parsed.labs||[],
+        coupons: parsed.coupons||[],
+        customFoods: parsed.customFoods||[],
+      };
       saveStore();
       renderAll();
       toast('Respaldo importado');
