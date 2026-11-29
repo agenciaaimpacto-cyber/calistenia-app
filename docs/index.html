@@ -303,6 +303,68 @@
   </div>
 </div>
 
+<div id="onboardingGate" class="auth-gate" style="display:none;">
+  <div class="card auth-card" style="max-width:420px;">
+    <div id="onbFormStage">
+      <h2>Cuéntanos de ti</h2>
+      <div class="sub muted">Con estos datos calculamos una sugerencia de calorías y macros para empezar. Es editable después en Configuración.</div>
+      <div class="field">
+        <label>Sexo (para el cálculo metabólico)</label>
+        <select id="onbSex">
+          <option value="hombre">Hombre</option>
+          <option value="mujer">Mujer</option>
+        </select>
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label>Edad (años)</label>
+          <input type="number" id="onbAge" min="14" max="100" placeholder="ej. 30">
+        </div>
+        <div class="field">
+          <label>Peso actual (kg)</label>
+          <input type="number" id="onbWeight" min="30" max="300" step="0.1" placeholder="ej. 75">
+        </div>
+      </div>
+      <div class="field">
+        <label>Estatura (cm)</label>
+        <input type="number" id="onbHeight" min="120" max="230" placeholder="ej. 170">
+      </div>
+      <div class="field">
+        <label>Nivel de actividad física</label>
+        <select id="onbActivity">
+          <option value="sedentario">Sedentario (poco o nada de ejercicio)</option>
+          <option value="ligero">Ligero (ejercicio 1-3 días/semana)</option>
+          <option value="moderado" selected>Moderado (ejercicio 3-5 días/semana)</option>
+          <option value="intenso">Intenso (ejercicio 6-7 días/semana)</option>
+          <option value="muy_intenso">Muy intenso (entrenamiento + trabajo físico diario)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Objetivo principal</label>
+        <select id="onbGoal">
+          <option value="bajar_grasa">Bajar grasa corporal</option>
+          <option value="mantener">Mantener mi peso</option>
+          <option value="subir_musculo">Subir masa muscular</option>
+        </select>
+      </div>
+      <button class="btn" onclick="calcOnboardingMacros()">Calcular mis metas</button>
+      <div class="auth-switch">
+        <a onclick="skipOnboarding()">Prefiero configurarlo yo mismo después</a>
+      </div>
+      <div id="onbMsg" class="auth-msg" style="display:none;"></div>
+    </div>
+    <div id="onbResultStage" style="display:none;">
+      <h2>Tu sugerencia inicial</h2>
+      <div class="sub muted">Basada en tu metabolismo basal estimado y tu objetivo. Es un punto de partida, no una receta médica — ajústalo según cómo responda tu cuerpo.</div>
+      <div id="onbResultBox" style="margin:14px 0;"></div>
+      <button class="btn" onclick="applyOnboardingMacros()">Usar estas metas y entrar</button>
+      <div class="auth-switch">
+        <a onclick="backToOnboardingForm()">Volver a editar mis datos</a>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="appRoot">
 <div class="wrap">
 
@@ -1134,11 +1196,107 @@ async function onSignedIn(user){
     };
     _saveStoreLocal();
   } else {
-    await pushCloudStoreNow();
+    // sin fila en la nube = cuenta nueva de verdad. No reusar lo que haya quedado en el
+    // localStorage de este navegador (puede ser de otra cuenta que inició sesión antes aquí mismo).
+    store = {settings:{...DEFAULT_SETTINGS}, days:{}, weeks:{}, labs:[], coupons:[], customFoods:[]};
+    _saveStoreLocal();
   }
   document.getElementById('authGate').style.display = 'none';
+  // cuentas con historial real (días ya registrados) se tratan como ya configuradas, aunque
+  // nunca hayan tenido el campo onboardingDone (cuentas migradas antes de este cuestionario) —
+  // así no se le vuelve a pedir la ficha a alguien que ya viene usando la app.
+  const hasHistory = Object.keys(store.days||{}).length > 0;
+  if(!store.settings.onboardingDone && !hasHistory){
+    document.getElementById('onboardingGate').style.display = 'flex';
+  } else {
+    if(!cloudData) await pushCloudStoreNow();
+    document.getElementById('appRoot').style.display = 'block';
+    startApp();
+  }
+}
+/* ---------- Ficha inicial (onboarding): sugerencia de calorías/macros ---------- */
+const ACTIVITY_FACTORS = {sedentario:1.2, ligero:1.375, moderado:1.55, intenso:1.725, muy_intenso:1.9};
+let onboardingComputed = null;
+function calcSuggestedMacros({sex, age, heightCm, weightKg, activity, goal}){
+  const bmr = sex==='mujer'
+    ? 10*weightKg + 6.25*heightCm - 5*age - 161
+    : 10*weightKg + 6.25*heightCm - 5*age + 5;
+  const tdee = bmr * (ACTIVITY_FACTORS[activity]||1.375);
+  let calorieTarget = tdee;
+  if(goal==='bajar_grasa') calorieTarget = tdee * 0.80;
+  else if(goal==='subir_musculo') calorieTarget = tdee * 1.10;
+  const protein = Math.round(weightKg * 2.0);
+  const fat = Math.round(calorieTarget * 0.30 / 9);
+  const carbsKcal = calorieTarget - (protein*4) - (fat*9);
+  const carbs = Math.max(50, Math.round(carbsKcal / 4));
+  const fiber = Math.round(calorieTarget/1000*14);
+  const sugarMax = sex==='mujer' ? 25 : 36;
+  const satFatMax = Math.round(calorieTarget*0.10/9);
+  const water = Math.round(weightKg*35);
+  const minSafeCalories = Math.round(bmr);
+  return {calories:Math.round(calorieTarget), protein, fat, carbs, fiber, sugarMax, satFatMax, water, minSafeCalories, bmr:Math.round(bmr), tdee:Math.round(tdee)};
+}
+function calcOnboardingMacros(){
+  const sex = document.getElementById('onbSex').value;
+  const age = parseFloat(document.getElementById('onbAge').value);
+  const weightKg = parseFloat(document.getElementById('onbWeight').value);
+  const heightCm = parseFloat(document.getElementById('onbHeight').value);
+  const activity = document.getElementById('onbActivity').value;
+  const goal = document.getElementById('onbGoal').value;
+  const msgEl = document.getElementById('onbMsg');
+  if(!age || !weightKg || !heightCm){
+    msgEl.style.display = 'block';
+    msgEl.className = 'auth-msg error';
+    msgEl.textContent = 'Completa edad, peso y estatura para calcular.';
+    return;
+  }
+  msgEl.style.display = 'none';
+  onboardingComputed = calcSuggestedMacros({sex, age, heightCm, weightKg, activity, goal});
+  onboardingComputed.weightKg = weightKg;
+  const goalLabel = goal==='bajar_grasa' ? 'bajar grasa (-20% de tu gasto diario)' : goal==='subir_musculo' ? 'subir músculo (+10% de tu gasto diario)' : 'mantener tu peso';
+  document.getElementById('onbResultBox').innerHTML = `
+    <div class="muted" style="margin-bottom:10px;">Metabolismo basal estimado: <b>${onboardingComputed.bmr} kcal</b> · Gasto diario total: <b>${onboardingComputed.tdee} kcal</b> · Objetivo: ${goalLabel}</div>
+    <div class="macro"><div class="macro-label"><span>Calorías</span><span>${onboardingComputed.calories} kcal/día</span></div></div>
+    <div class="macro"><div class="macro-label"><span>Proteína</span><span>${onboardingComputed.protein} g</span></div></div>
+    <div class="macro"><div class="macro-label"><span>Grasa</span><span>${onboardingComputed.fat} g</span></div></div>
+    <div class="macro"><div class="macro-label"><span>Carbohidratos</span><span>${onboardingComputed.carbs} g</span></div></div>
+    <div class="macro"><div class="macro-label"><span>Fibra</span><span>${onboardingComputed.fiber} g</span></div></div>
+    <div class="muted" style="margin-top:8px;">Agua: ${onboardingComputed.water} ml · Límite azúcar añadida: ${onboardingComputed.sugarMax} g · Límite grasa saturada: ${onboardingComputed.satFatMax} g</div>
+  `;
+  document.getElementById('onbFormStage').style.display = 'none';
+  document.getElementById('onbResultStage').style.display = 'block';
+}
+function backToOnboardingForm(){
+  document.getElementById('onbResultStage').style.display = 'none';
+  document.getElementById('onbFormStage').style.display = 'block';
+}
+async function finishOnboarding(){
+  document.getElementById('onboardingGate').style.display = 'none';
+  await pushCloudStoreNow();
   document.getElementById('appRoot').style.display = 'block';
   startApp();
+}
+async function applyOnboardingMacros(){
+  if(onboardingComputed){
+    store.settings.calories = onboardingComputed.calories;
+    store.settings.protein = onboardingComputed.protein;
+    store.settings.fat = onboardingComputed.fat;
+    store.settings.carbs = onboardingComputed.carbs;
+    store.settings.fiber = onboardingComputed.fiber;
+    store.settings.water = onboardingComputed.water;
+    store.settings.sugarMax = onboardingComputed.sugarMax;
+    store.settings.satFatMax = onboardingComputed.satFatMax;
+    store.settings.minSafeCalories = onboardingComputed.minSafeCalories;
+    store.settings.weightStart = onboardingComputed.weightKg;
+  }
+  store.settings.onboardingDone = true;
+  saveStore();
+  await finishOnboarding();
+}
+async function skipOnboarding(){
+  store.settings.onboardingDone = true;
+  saveStore();
+  await finishOnboarding();
 }
 async function initAuth(){
   const {data:{session}} = await sb.auth.getSession();
