@@ -266,6 +266,7 @@
   .auth-gate{
     position:fixed;inset:0;background:var(--bg);z-index:1000;
     display:flex;align-items:center;justify-content:center;padding:20px;
+    overflow-y:auto;
   }
   .auth-card{width:100%;max-width:360px;}
   .auth-card h2{font-size:18px;margin:0 0 4px;display:block;}
@@ -347,6 +348,30 @@
           <option value="subir_musculo">Subir masa muscular</option>
         </select>
       </div>
+      <details class="collapsible" style="margin:10px 0 14px;">
+        <summary>🧪 ¿Tienes un examen de sangre reciente? (opcional)</summary>
+        <div class="sub muted" style="margin:8px 0;">Si lo cargas acá, además de guardarlo en tu sección de Exámenes, ajustamos el límite de grasa saturada si el colesterol/LDL sale alto — igual que se hizo para este proyecto originalmente.</div>
+        <div class="field">
+          <label>Fecha del examen</label>
+          <input type="date" id="onbLabDate">
+        </div>
+        <div class="grid2">
+          <div class="field"><label>Colesterol total (mg/dL)</label><input type="number" id="onbLab_colesterolTotal"></div>
+          <div class="field"><label>Colesterol LDL (mg/dL)</label><input type="number" id="onbLab_ldl"></div>
+        </div>
+        <div class="grid2">
+          <div class="field"><label>Colesterol no-HDL (mg/dL)</label><input type="number" id="onbLab_noHdl"></div>
+          <div class="field"><label>Colesterol HDL (mg/dL)</label><input type="number" id="onbLab_hdl"></div>
+        </div>
+        <div class="grid2">
+          <div class="field"><label>Triglicéridos (mg/dL)</label><input type="number" id="onbLab_trigliceridos"></div>
+          <div class="field"><label>Glicemia en ayunas (mg/dL)</label><input type="number" id="onbLab_glicemia"></div>
+        </div>
+        <div class="grid2">
+          <div class="field"><label>Creatinina (mg/dL)</label><input type="number" step="0.01" id="onbLab_creatinina"></div>
+          <div class="field"><label>VFG (mL/min/1.73m²)</label><input type="number" id="onbLab_vfg"></div>
+        </div>
+      </details>
       <button class="btn" onclick="calcOnboardingMacros()">Calcular mis metas</button>
       <div class="auth-switch">
         <a onclick="skipOnboarding()">Prefiero configurarlo yo mismo después</a>
@@ -1217,7 +1242,7 @@ async function onSignedIn(user){
 /* ---------- Ficha inicial (onboarding): sugerencia de calorías/macros ---------- */
 const ACTIVITY_FACTORS = {sedentario:1.2, ligero:1.375, moderado:1.55, intenso:1.725, muy_intenso:1.9};
 let onboardingComputed = null;
-function calcSuggestedMacros({sex, age, heightCm, weightKg, activity, goal}){
+function calcSuggestedMacros({sex, age, heightCm, weightKg, activity, goal, ldlHigh}){
   const bmr = sex==='mujer'
     ? 10*weightKg + 6.25*heightCm - 5*age - 161
     : 10*weightKg + 6.25*heightCm - 5*age + 5;
@@ -1229,12 +1254,25 @@ function calcSuggestedMacros({sex, age, heightCm, weightKg, activity, goal}){
   const fat = Math.round(calorieTarget * 0.30 / 9);
   const carbsKcal = calorieTarget - (protein*4) - (fat*9);
   const carbs = Math.max(50, Math.round(carbsKcal / 4));
+  // con colesterol/LDL alto, se aprieta a ~7% de las calorías (como se hizo para Danny) en vez
+  // del 10% general — misma lógica, no un número fijo copiado.
   const fiber = Math.round(calorieTarget/1000*14);
   const sugarMax = sex==='mujer' ? 25 : 36;
-  const satFatMax = Math.round(calorieTarget*0.10/9);
+  const satFatMax = Math.round(calorieTarget*(ldlHigh ? 0.07 : 0.10)/9);
   const water = Math.round(weightKg*35);
   const minSafeCalories = Math.round(bmr);
   return {calories:Math.round(calorieTarget), protein, fat, carbs, fiber, sugarMax, satFatMax, water, minSafeCalories, bmr:Math.round(bmr), tdee:Math.round(tdee)};
+}
+function readOnboardingLabEntry(){
+  const date = document.getElementById('onbLabDate').value || todayKey();
+  const entry = {id: Date.now().toString(36), date};
+  LAB_FIELDS.forEach(f=>{
+    const el = document.getElementById('onbLab_'+f.key);
+    if(!el) return;
+    const v = parseFloat(el.value);
+    if(!isNaN(v)) entry[f.key] = v;
+  });
+  return Object.keys(entry).length > 2 ? entry : null;
 }
 function calcOnboardingMacros(){
   const sex = document.getElementById('onbSex').value;
@@ -1251,17 +1289,27 @@ function calcOnboardingMacros(){
     return;
   }
   msgEl.style.display = 'none';
-  onboardingComputed = calcSuggestedMacros({sex, age, heightCm, weightKg, activity, goal});
+  const labEntry = readOnboardingLabEntry();
+  const ldlHigh = !!(labEntry && ((labEntry.ldl||0) > 130 || (labEntry.colesterolTotal||0) > 200));
+  onboardingComputed = calcSuggestedMacros({sex, age, heightCm, weightKg, activity, goal, ldlHigh});
   onboardingComputed.weightKg = weightKg;
+  onboardingComputed.labEntry = labEntry;
   const goalLabel = goal==='bajar_grasa' ? 'bajar grasa (-20% de tu gasto diario)' : goal==='subir_musculo' ? 'subir músculo (+10% de tu gasto diario)' : 'mantener tu peso';
+  const labNote = labEntry
+    ? (ldlHigh
+        ? '<div class="muted" style="margin-bottom:10px;color:var(--warn);">⚠️ Tu colesterol/LDL salió sobre el rango de referencia — por eso el límite de grasa saturada quedó más estricto (7% de tus calorías en vez del 10% general). Esto no reemplaza la indicación de tu médico.</div>'
+        : '<div class="muted" style="margin-bottom:10px;">Tu examen quedó dentro de rango en colesterol/LDL — se usó el límite general de grasa saturada (10% de las calorías).</div>')
+    : '';
   document.getElementById('onbResultBox').innerHTML = `
     <div class="muted" style="margin-bottom:10px;">Metabolismo basal estimado: <b>${onboardingComputed.bmr} kcal</b> · Gasto diario total: <b>${onboardingComputed.tdee} kcal</b> · Objetivo: ${goalLabel}</div>
+    ${labNote}
     <div class="macro"><div class="macro-label"><span>Calorías</span><span>${onboardingComputed.calories} kcal/día</span></div></div>
     <div class="macro"><div class="macro-label"><span>Proteína</span><span>${onboardingComputed.protein} g</span></div></div>
     <div class="macro"><div class="macro-label"><span>Grasa</span><span>${onboardingComputed.fat} g</span></div></div>
     <div class="macro"><div class="macro-label"><span>Carbohidratos</span><span>${onboardingComputed.carbs} g</span></div></div>
     <div class="macro"><div class="macro-label"><span>Fibra</span><span>${onboardingComputed.fiber} g</span></div></div>
     <div class="muted" style="margin-top:8px;">Agua: ${onboardingComputed.water} ml · Límite azúcar añadida: ${onboardingComputed.sugarMax} g · Límite grasa saturada: ${onboardingComputed.satFatMax} g</div>
+    ${labEntry ? '<div class="muted" style="margin-top:8px;">🧪 Tu examen quedará guardado en la sección de Exámenes de laboratorio.</div>' : ''}
   `;
   document.getElementById('onbFormStage').style.display = 'none';
   document.getElementById('onbResultStage').style.display = 'block';
@@ -1288,6 +1336,10 @@ async function applyOnboardingMacros(){
     store.settings.satFatMax = onboardingComputed.satFatMax;
     store.settings.minSafeCalories = onboardingComputed.minSafeCalories;
     store.settings.weightStart = onboardingComputed.weightKg;
+    if(onboardingComputed.labEntry){
+      store.labs = store.labs || [];
+      store.labs.push(onboardingComputed.labEntry);
+    }
   }
   store.settings.onboardingDone = true;
   saveStore();
