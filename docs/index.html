@@ -350,7 +350,7 @@
       </div>
       <details class="collapsible" style="margin:10px 0 14px;">
         <summary>🧪 ¿Tienes un examen de sangre reciente? (opcional)</summary>
-        <div class="sub muted" style="margin:8px 0;">Si lo cargas acá, además de guardarlo en tu sección de Exámenes, ajustamos el límite de grasa saturada si el colesterol/LDL sale alto — igual que se hizo para este proyecto originalmente.</div>
+        <div class="sub muted" style="margin:8px 0;">Si lo cargas acá, además de guardarlo en tu sección de Exámenes, ajustamos el límite de grasa saturada si tu colesterol total y/o tu colesterol LDL salen altos — igual que se hizo para este proyecto originalmente.</div>
         <div class="field">
           <label>Fecha del examen</label>
           <input type="date" id="onbLabDate">
@@ -1295,10 +1295,13 @@ function calcOnboardingMacros(){
   onboardingComputed.weightKg = weightKg;
   onboardingComputed.labEntry = labEntry;
   const goalLabel = goal==='bajar_grasa' ? 'bajar grasa (-20% de tu gasto diario)' : goal==='subir_musculo' ? 'subir músculo (+10% de tu gasto diario)' : 'mantener tu peso';
+  const highParts = [];
+  if(labEntry && (labEntry.colesterolTotal||0) > 200) highParts.push(`colesterol total (${labEntry.colesterolTotal} mg/dL, referencia hasta 200)`);
+  if(labEntry && (labEntry.ldl||0) > 130) highParts.push(`colesterol LDL (${labEntry.ldl} mg/dL, referencia hasta 130)`);
   const labNote = labEntry
     ? (ldlHigh
-        ? '<div class="muted" style="margin-bottom:10px;color:var(--warn);">⚠️ Tu colesterol/LDL salió sobre el rango de referencia — por eso el límite de grasa saturada quedó más estricto (7% de tus calorías en vez del 10% general). Esto no reemplaza la indicación de tu médico.</div>'
-        : '<div class="muted" style="margin-bottom:10px;">Tu examen quedó dentro de rango en colesterol/LDL — se usó el límite general de grasa saturada (10% de las calorías).</div>')
+        ? `<div class="muted" style="margin-bottom:10px;color:var(--warn);">⚠️ Tu ${highParts.join(' y tu ')} ${highParts.length>1?'salieron':'salió'} sobre el rango de referencia — por eso el límite de grasa saturada quedó más estricto (7% de tus calorías en vez del 10% general). Esto no reemplaza la indicación de tu médico.</div>`
+        : '<div class="muted" style="margin-bottom:10px;">Tu colesterol total y tu colesterol LDL quedaron dentro de rango — se usó el límite general de grasa saturada (10% de las calorías).</div>')
     : '';
   document.getElementById('onbResultBox').innerHTML = `
     <div class="muted" style="margin-bottom:10px;">Metabolismo basal estimado: <b>${onboardingComputed.bmr} kcal</b> · Gasto diario total: <b>${onboardingComputed.tdee} kcal</b> · Objetivo: ${goalLabel}</div>
