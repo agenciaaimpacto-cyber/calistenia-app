@@ -452,6 +452,10 @@
 
       <div class="card" id="todayCard">
         <h2><span class="icon">🏋️</span> Hoy</h2>
+        <div class="field" style="margin-bottom:8px;">
+          <label>¿Qué hiciste/harás hoy?</label>
+          <select id="routineSelect"></select>
+        </div>
         <div class="session-name" id="sessionName">—</div>
         <div class="session-meta" id="sessionMeta">—</div>
         <div class="progress"><div id="todayProgressBar" style="width:0%"></div></div>
@@ -799,15 +803,29 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 /* ---------- Datos fijos del plan ---------- */
-const CALENDARIO = {
-  1: {dia:'Lunes',    sesion:'Muscle-up + tirón',          duracion:'60–75 min', caminatas:['Desayuno','Almuerzo','Cena'], larga:false, entrenoKcal:400},
-  2: {dia:'Martes',   sesion:'Piernas + agilidad',          duracion:'60–75 min', caminatas:['Desayuno','Almuerzo','Cena'], larga:false, entrenoKcal:400},
-  3: {dia:'Miércoles',sesion:'Movilidad + caminata larga',  duracion:'45–65 min', caminatas:['Almuerzo','Cena'],            larga:true,  entrenoKcal:0},
-  4: {dia:'Jueves',   sesion:'Muscle-up + empuje',          duracion:'60–75 min', caminatas:['Desayuno','Almuerzo','Cena'], larga:false, entrenoKcal:400},
-  5: {dia:'Viernes',  sesion:'Movilidad + caminata larga',  duracion:'45–60 min', caminatas:['Almuerzo','Cena'],            larga:true,  entrenoKcal:0},
-  6: {dia:'Sábado',   sesion:'Circuito full body',          duracion:'35–55 min', caminatas:['Desayuno','Almuerzo','Cena'], larga:false, entrenoKcal:300},
-  0: {dia:'Domingo',  sesion:'Descanso (sin fuerza)',       duracion:'—',         caminatas:['Desayuno','Almuerzo','Cena'], larga:false, entrenoKcal:0},
+/* Antes la sesión del día estaba fija por día de la semana. Danny pidió poder marcar manualmente
+   cuál de sus 4 rutinas numeradas hizo cada día (no siempre caen en el mismo día de la semana) —
+   ROUTINES define las 4 rutinas + recuperación + descanso, y WEEKDAY_DEFAULT_ROUTINE sigue dando
+   un valor por defecto sensato (el que ya se usaba) para cuando el día no tiene nada marcado a mano. */
+const ROUTINES = {
+  '1':  {sesion:'Rutina 1 · Muscle-up + tirón',   duracion:'60–75 min', caminatas:['Desayuno','Almuerzo','Cena'], larga:false, entrenoKcal:400, esDescanso:false},
+  '2':  {sesion:'Rutina 2 · Piernas + agilidad',   duracion:'60–75 min', caminatas:['Desayuno','Almuerzo','Cena'], larga:false, entrenoKcal:400, esDescanso:false},
+  '3':  {sesion:'Rutina 3 · Muscle-up + empuje',   duracion:'60–75 min', caminatas:['Desayuno','Almuerzo','Cena'], larga:false, entrenoKcal:400, esDescanso:false},
+  '4':  {sesion:'Rutina 4 · Circuito full body',   duracion:'35–55 min', caminatas:['Desayuno','Almuerzo','Cena'], larga:false, entrenoKcal:300, esDescanso:false},
+  'recuperacion': {sesion:'Recuperación activa (sin fuerza)', duracion:'45–65 min', caminatas:['Almuerzo','Cena'], larga:true,  entrenoKcal:0, esDescanso:false},
+  'descanso':     {sesion:'Descanso (sin fuerza)',            duracion:'—',         caminatas:['Desayuno','Almuerzo','Cena'], larga:false, entrenoKcal:0, esDescanso:true},
 };
+const ROUTINE_ORDER = ['1','2','3','4','recuperacion','descanso'];
+const WEEKDAY_DEFAULT_ROUTINE = {1:'1', 2:'2', 3:'recuperacion', 4:'3', 5:'recuperacion', 6:'4', 0:'descanso'};
+function routineKeyFor(dateObj){
+  const key = dateKeyFor(dateObj);
+  const day = store.days[key];
+  if(day && day.routineKey && ROUTINES[day.routineKey]) return day.routineKey;
+  return WEEKDAY_DEFAULT_ROUTINE[dateObj.getDay()];
+}
+function routineFor(dateObj){
+  return ROUTINES[routineKeyFor(dateObj)];
+}
 const WALK_KCAL = { short: 125, long: 250 }; // estimado a 83.5 kg, ritmo brisk ~5.6 km/h
 const FASES = [
   {de:1, a:3,  nombre:'Técnica y base'},
@@ -1474,12 +1492,12 @@ function faseFor(wk){
    después de calcular la meta base. La caminata larga de miércoles/viernes y el entrenamiento de fuerza
    ya estaban incluidos en el cálculo original de la meta base (2.125 kcal asumía "4 sesiones duras +
    2 días de caminata/movilidad por semana") — sumarlos de nuevo sería contar el mismo gasto dos veces. */
-function scheduledActivityKcal(dayOfWeek){
-  const cal = CALENDARIO[dayOfWeek];
+function scheduledActivityKcal(routineKey){
+  const cal = ROUTINES[routineKey];
   return cal.caminatas.length * WALK_KCAL.short;
 }
-function earnedActivityKcal(dayOfWeek, dayObj){
-  const cal = CALENDARIO[dayOfWeek];
+function earnedActivityKcal(routineKey, dayObj){
+  const cal = ROUTINES[routineKey];
   const walksObj = (dayObj && dayObj.walks) || {};
   let earned = 0;
   cal.caminatas.forEach(m=>{ if(walksObj[m]) earned += WALK_KCAL.short; });
@@ -1490,7 +1508,7 @@ function effectiveTargetFor(dateObj){
   const day = store.days[key];
   const base = store.settings.calories;
   if(!day) return base;
-  return base + earnedActivityKcal(dateObj.getDay(), day);
+  return base + earnedActivityKcal(routineKeyFor(dateObj), day);
 }
 
 function dayData(key){
@@ -1513,16 +1531,26 @@ function renderToday(){
     badge.textContent = `Semana ${wk} de 12 · ${fase ? fase.nombre : ''}`;
   }
 
-  const cal = CALENDARIO[now.getDay()];
+  const routineKey = routineKeyFor(now);
+  const cal = ROUTINES[routineKey];
   document.getElementById('sessionName').textContent = cal.sesion;
   document.getElementById('sessionMeta').textContent = cal.duracion==='—' ? 'Día de descanso de fuerza' : `Duración estimada: ${cal.duracion}`;
+
+  const routineSelect = document.getElementById('routineSelect');
+  routineSelect.innerHTML = ROUTINE_ORDER.map(k=>`<option value="${k}">${ROUTINES[k].sesion}</option>`).join('');
+  routineSelect.value = routineKey;
+  routineSelect.onchange = ()=>{
+    dayData(todayKey()).routineKey = routineSelect.value;
+    saveStore();
+    renderAll();
+  };
 
   const key = todayKey();
   const d = dayData(key);
   const checklistEl = document.getElementById('checklist');
   checklistEl.innerHTML = '';
 
-  if(cal.sesion !== 'Descanso (sin fuerza)'){
+  if(!cal.esDescanso){
     checklistEl.appendChild(buildCheck(`workout`, 'Entrenamiento completado', d.workoutDone, (val)=>{
       d.workoutDone = val; saveStore(); renderToday(); renderHistory();
     }));
@@ -1539,8 +1567,8 @@ function renderToday(){
     }));
   });
 
-  let total = (cal.sesion!=='Descanso (sin fuerza)' ? 1:0) + (cal.larga?1:0) + cal.caminatas.length;
-  let done = (cal.sesion!=='Descanso (sin fuerza)' && d.workoutDone ? 1:0) + (cal.larga && d.walks['larga'] ? 1:0) + cal.caminatas.filter(m=>d.walks[m]).length;
+  let total = (!cal.esDescanso ? 1:0) + (cal.larga?1:0) + cal.caminatas.length;
+  let done = (!cal.esDescanso && d.workoutDone ? 1:0) + (cal.larga && d.walks['larga'] ? 1:0) + cal.caminatas.filter(m=>d.walks[m]).length;
   const pct = total ? Math.round(done/total*100) : 0;
   document.getElementById('todayProgressBar').style.width = pct+'%';
 }
@@ -2019,8 +2047,8 @@ function renderNutritionStatus(){
   const d = dayData(key);
   const now = new Date();
   const baseTarget = store.settings.calories;
-  const earned = earnedActivityKcal(now.getDay(), d);
-  const maxEarnable = scheduledActivityKcal(now.getDay());
+  const earned = earnedActivityKcal(routineKeyFor(now), d);
+  const maxEarnable = scheduledActivityKcal(routineKeyFor(now));
   const target = effectiveTargetFor(now);
   const consumed = d.calories || 0;
   const remaining = target - consumed;
@@ -3308,7 +3336,7 @@ function checkNotifWindow(){
   const hourDecimal = now.getHours() + now.getMinutes()/60;
   const key = todayKey();
   const d = dayData(key);
-  const cal = CALENDARIO[now.getDay()];
+  const cal = routineFor(now);
   cal.caminatas.forEach(momento=>{
     const target = MOMENTOS_HORA[momento];
     if(hourDecimal >= target && hourDecimal <= target+1.5 && !d.walks[momento]){
@@ -3393,11 +3421,11 @@ function dayComplianceScore(dateObj){
   const calRatio = target ? (day.calories||0)/target : 0;
   const calScore = Math.max(0, 1 - Math.abs(1-calRatio)*1.5);
   const protScore = Math.min(1, (day.protein||0) / store.settings.protein);
-  const cal = CALENDARIO[dateObj.getDay()];
+  const cal = routineFor(dateObj);
   const walksTotal = cal.caminatas.length + (cal.larga?1:0);
   const walksDone = cal.caminatas.filter(m=> day.walks && day.walks[m]).length + (cal.larga && day.walks && day.walks['larga'] ? 1:0);
   const walkScore = walksTotal ? walksDone/walksTotal : 1;
-  const needsWorkout = cal.sesion !== 'Descanso (sin fuerza)';
+  const needsWorkout = !cal.esDescanso;
   const workoutScore = needsWorkout ? (day.workoutDone ? 1 : 0) : 1;
   const score = calScore*0.35 + protScore*0.25 + walkScore*0.25 + workoutScore*0.15;
   return Math.round(Math.max(0, Math.min(1, score)) * 100);
@@ -3453,7 +3481,7 @@ function renderCalDayDetail(content){
   const cls = scoreClass(score);
   const d = dayData(todayKey());
   const target = effectiveTargetFor(now);
-  const cal = CALENDARIO[now.getDay()];
+  const cal = routineFor(now);
   const walksTotal = cal.caminatas.length + (cal.larga?1:0);
   const walksDone = cal.caminatas.filter(m=> d.walks && d.walks[m]).length + (cal.larga && d.walks && d.walks['larga'] ? 1:0);
   content.innerHTML = `
@@ -3464,7 +3492,7 @@ function renderCalDayDetail(content){
         <div class="cal-day-detail-row"><span>Calorías</span><span>${Math.round(d.calories||0)} / ${Math.round(target)} kcal</span></div>
         <div class="cal-day-detail-row"><span>Proteína</span><span>${Math.round(d.protein||0)} / ${store.settings.protein} g</span></div>
         <div class="cal-day-detail-row"><span>Caminatas</span><span>${walksDone} / ${walksTotal}</span></div>
-        <div class="cal-day-detail-row"><span>Entrenamiento</span><span>${cal.sesion==='Descanso (sin fuerza)' ? 'Descanso' : (d.workoutDone ? '✅ Hecho' : 'Pendiente')}</span></div>
+        <div class="cal-day-detail-row"><span>Entrenamiento</span><span>${cal.esDescanso ? 'Descanso' : (d.workoutDone ? '✅ Hecho' : 'Pendiente')}</span></div>
         <div class="cal-day-detail-row"><span>Peso</span><span>${d.weight ?? '—'}</span></div>
         <div class="cal-day-detail-row"><span>Cintura</span><span>${d.waist ?? '—'}</span></div>
       </div>
